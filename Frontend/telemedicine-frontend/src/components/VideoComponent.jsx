@@ -100,12 +100,35 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
   const [signosExistentes, setSignosExistentes] = useState(null);
   
   const handleGuardarSignos = async () => {
-    if (!consulta?.idConsulta) {
-      alert('No hay consulta activa para asociar los signos vitales.');
+    console.log('🩺 [DEBUG] handleGuardarSignos iniciado');
+    console.log('🩺 [DEBUG] Estado de cita:', cita);
+    console.log('🩺 [DEBUG] Estado de consulta:', consulta);
+    
+    if (!cita) {
+      console.log('❌ [DEBUG] No hay cita activa');
+      alert('No hay cita activa para asociar los signos vitales.');
       return;
     }
+    
+    console.log('✅ [DEBUG] Cita encontrada, continuando...');
     setSignosLoading(true);
+    
     try {
+      // 1. Asegurar que existe una consulta
+      let consultaActual = consulta;
+      if (!consultaActual?.idConsulta) {
+        console.log('⚠️ [DEBUG] No hay consulta, creando una nueva para los signos vitales...');
+        consultaActual = await consultaService.crearConsulta({ 
+          cita_id: cita.idCita,
+          diagnostico_principal: '',
+          observaciones: 'Consulta creada automáticamente para registrar signos vitales'
+        });
+        console.log('✅ [DEBUG] Consulta creada:', consultaActual);
+        setConsulta(consultaActual);
+      } else {
+        console.log('✅ [DEBUG] Consulta existente encontrada:', consultaActual);
+      }
+
       const {
         presion_sistolica,
         presion_diastolica,
@@ -122,7 +145,7 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
       } = formMedico;
 
       const signosPayload = {
-        consulta_id: consulta.idConsulta,
+        consulta_id: consultaActual.idConsulta,
         tomado_por: userId
       };
 
@@ -206,19 +229,31 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
   const handleRecetaChange = e => setRecetaDraft(e.target.value);
   // Guardar solo receta médica
   const handleGuardarReceta = async () => {
-    if (!consulta?.idConsulta) {
-      alert('No hay consulta activa para asociar la receta.');
+    if (!cita) {
+      alert('No hay cita activa para asociar la receta.');
       return;
     }
     try {
-      // 1. Guardar la receta como texto en la consulta
-      await consultaService.actualizarConsulta(consulta.idConsulta, { receta_medica: recetaDraft });
+      // 1. Asegurar que existe una consulta
+      let consultaActual = consulta;
+      if (!consultaActual?.idConsulta) {
+        console.log('⚠️ No hay consulta, creando una nueva para la receta médica...');
+        consultaActual = await consultaService.crearConsulta({ 
+          cita_id: cita.idCita,
+          diagnostico_principal: '',
+          observaciones: 'Consulta creada automáticamente para registrar receta médica'
+        });
+        setConsulta(consultaActual);
+      }
+
+      // 2. Guardar la receta como texto en la consulta
+      await consultaService.actualizarConsulta(consultaActual.idConsulta, { receta_medica: recetaDraft });
       setFormMedico(prev => ({ ...prev, receta_medica: recetaDraft }));
       setConsulta(prev => ({ ...prev, receta_medica: recetaDraft }));
       
-      // 2. Generar el PDF de la receta
+      // 3. Generar el PDF de la receta
       try {
-        const response = await fetch(`http://localhost:8081/api/telemedicine/consultas/${consulta.idConsulta}/generar-receta?tenant=telemedicine`, {
+        const response = await fetch(`https://sincal.software/api/telemedicine/consultas/${consultaActual.idConsulta}/generar-receta?tenant=telemedicine`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -426,7 +461,7 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
       }
       setConsulta(consultaGuardada);
 
-      // Guardar signos vitales si hay datos
+      // Guardar signos vitales si hay datos (verificar duplicación)
       const signosPayload = {
         consulta_id: consultaGuardada.idConsulta,
         presion_sistolica,
@@ -443,10 +478,32 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
         notas: notas_signos,
         tomado_por: userId
       };
-      // Solo guardar si al menos un campo está lleno
-      const tieneSignos = Object.values(signosPayload).some(v => v && v !== '' && v !== null && v !== undefined);
+      
+      // Solo guardar signos vitales si al menos un campo está lleno (excluyendo consulta_id y tomado_por)
+      const camposSignos = Object.keys(signosPayload).filter(key => key !== 'consulta_id' && key !== 'tomado_por');
+      const tieneSignos = camposSignos.some(key => {
+        const valor = signosPayload[key];
+        return valor && valor !== '' && valor !== null && valor !== undefined;
+      });
+      
       if (tieneSignos) {
-        await signosVitalesService.crearSignosVitales(signosPayload);
+        try {
+          // Verificar si ya existen signos vitales para esta consulta
+          const signosExistentesConsulta = await signosVitalesService.obtenerPorConsulta(consultaGuardada.idConsulta);
+          
+          if (signosExistentesConsulta && signosExistentesConsulta.length > 0) {
+            // Actualizar signos vitales existentes
+            console.log('📊 Actualizando signos vitales existentes para la consulta');
+            await signosVitalesService.actualizarSignosVitales(signosExistentesConsulta[0].idSignosVitales, signosPayload);
+          } else {
+            // Crear nuevos signos vitales
+            console.log('📊 Creando nuevos signos vitales para la consulta');
+            await signosVitalesService.crearSignosVitales(signosPayload);
+          }
+        } catch (error) {
+          console.warn('⚠️ Error guardando signos vitales desde registro médico:', error);
+          // No interrumpir el flujo si fallan los signos vitales
+        }
       }
       alert('Información médica guardada');
     } catch {
@@ -466,10 +523,10 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
     }
   };
 
-  const createPeerConnection = (remoteUserId) => {
-    if (peerConnectionsRef.current[remoteUserId]) {
-      peerConnectionsRef.current[remoteUserId].close();
-      delete peerConnectionsRef.current[remoteUserId];
+  const createPeerConnection = (uniqueRemoteId) => {
+    if (peerConnectionsRef.current[uniqueRemoteId]) {
+      peerConnectionsRef.current[uniqueRemoteId].close();
+      delete peerConnectionsRef.current[uniqueRemoteId];
     }
     const pc = new RTCPeerConnection(stunServers);
 
@@ -479,13 +536,20 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
-        sendMessage({ type: 'candidate', candidate: event.candidate, targetUserId: remoteUserId });
+        // Extraer userId y userRole del uniqueRemoteId
+        const [targetUserId, targetUserRole] = uniqueRemoteId.split('-');
+        sendMessage({ 
+          type: 'candidate', 
+          candidate: event.candidate, 
+          targetUserId: parseInt(targetUserId),
+          targetUserRole 
+        });
       }
     };
 
     pc.oniceconnectionstatechange = () => {
       const statusIndicator =
-        document.querySelector(`#remote-video-${remoteUserId}`)?.parentElement?.querySelector(`.${styles.statusIndicator}`);
+        document.querySelector(`#remote-video-${uniqueRemoteId}`)?.parentElement?.querySelector(`.${styles.statusIndicator}`);
       if (statusIndicator) {
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           statusIndicator.classList.remove(styles.disconnected);
@@ -496,11 +560,13 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
     };
 
     pc.ontrack = (event) => {
-      if (!remoteVideosRef.current[remoteUserId]) {
+      console.log('🎥 Recibiendo stream remoto para:', uniqueRemoteId);
+      
+      if (!remoteVideosRef.current[uniqueRemoteId]) {
         const videoElement = document.createElement('video');
         videoElement.autoplay = true;
         videoElement.playsInline = true;
-        videoElement.id = `remote-video-${remoteUserId}`;
+        videoElement.id = `remote-video-${uniqueRemoteId}`;
 
         const remoteVideosContainer = document.getElementById('remote-videos-container');
         if (remoteVideosContainer) {
@@ -509,8 +575,8 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
 
           const roleLabel = document.createElement('div');
           roleLabel.className = styles.roleLabel;
-          const participant = participants.find(p => p.userId === remoteUserId);
-          roleLabel.textContent = participant ? (participant.userRole === 'doctor' ? 'Doctor' : 'Paciente') : 'Usuario';
+          const [remoteUserId, remoteUserRole] = uniqueRemoteId.split('-');
+          roleLabel.textContent = remoteUserRole === 'doctor' ? 'Doctor' : 'Paciente';
 
           const statusIndicator = document.createElement('div');
           statusIndicator.className = `${styles.statusIndicator} ${styles.disconnected}`;
@@ -520,127 +586,162 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
           videoContainer.appendChild(statusIndicator);
           remoteVideosContainer.appendChild(videoContainer);
 
-          remoteVideosRef.current[remoteUserId] = videoElement;
+          remoteVideosRef.current[uniqueRemoteId] = videoElement;
+          
+          console.log('✅ Elemento de video creado para:', uniqueRemoteId);
+        } else {
+          console.error('❌ No se encontró el contenedor remote-videos-container');
         }
       }
 
-      if (remoteVideosRef.current[remoteUserId]) {
-        remoteVideosRef.current[remoteUserId].srcObject = event.streams[0];
+      if (remoteVideosRef.current[uniqueRemoteId]) {
+        remoteVideosRef.current[uniqueRemoteId].srcObject = event.streams[0];
         setIsCallInProgress(true);
         setIsLoading(false);
+        
+        console.log('✅ Stream asignado al elemento de video:', uniqueRemoteId);
       }
 
-      const paciente = participants.find(p => p.userId === remoteUserId && p.userRole !== 'doctor');
-      if (paciente) setPacienteStream(event.streams[0]);
+      const [remoteUserId, remoteUserRole] = uniqueRemoteId.split('-');
+      if (remoteUserRole === 'patient') {
+        setPacienteStream(event.streams[0]);
+      }
     };
 
-    peerConnectionsRef.current[remoteUserId] = pc;
+    peerConnectionsRef.current[uniqueRemoteId] = pc;
     return pc;
   };
 
-  const handleOffer = async (offer, senderId) => {
+  const handleOffer = async (offer, senderId, senderRole) => {
     try {
-      let pc = peerConnectionsRef.current[senderId] || createPeerConnection(senderId);
+      const uniqueSenderId = `${senderId}-${senderRole}`;
+      console.log('📞 Recibiendo offer de:', uniqueSenderId);
+      
+      let pc = peerConnectionsRef.current[uniqueSenderId] || createPeerConnection(uniqueSenderId);
 
       if (pc.signalingState === 'stable') {
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        if (iceCandidatesQueue[senderId]) {
-          for (const c of iceCandidatesQueue[senderId]) {
+        if (iceCandidatesQueue[uniqueSenderId]) {
+          for (const c of iceCandidatesQueue[uniqueSenderId]) {
             try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
           }
-          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[senderId]; return n; });
+          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[uniqueSenderId]; return n; });
         }
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        sendMessage({ type: 'answer', answer, targetUserId: senderId });
+        sendMessage({ type: 'answer', answer, targetUserId: senderId, targetUserRole: senderRole });
+        console.log('✅ Answer enviado a:', uniqueSenderId);
       } else if (pc.signalingState === 'have-local-offer') {
         return;
       } else {
-        pc.close(); delete peerConnectionsRef.current[senderId];
-        pc = createPeerConnection(senderId);
+        pc.close(); delete peerConnectionsRef.current[uniqueSenderId];
+        pc = createPeerConnection(uniqueSenderId);
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        sendMessage({ type: 'answer', answer, targetUserId: senderId });
+        sendMessage({ type: 'answer', answer, targetUserId: senderId, targetUserRole: senderRole });
+        console.log('✅ Answer enviado a:', uniqueSenderId, '(después de recrear PC)');
       }
     } catch (error) {
       console.error('Error manejando offer:', error);
       setError(`Error al procesar llamada: ${error.message}`);
-      if (peerConnectionsRef.current[senderId]) {
-        peerConnectionsRef.current[senderId].close();
-        delete peerConnectionsRef.current[senderId];
+      const uniqueSenderId = `${senderId}-${senderRole}`;
+      if (peerConnectionsRef.current[uniqueSenderId]) {
+        peerConnectionsRef.current[uniqueSenderId].close();
+        delete peerConnectionsRef.current[uniqueSenderId];
       }
     }
   };
 
-  const handleAnswer = async (answer, senderId) => {
+  const handleAnswer = async (answer, senderId, senderRole) => {
     try {
-      const pc = peerConnectionsRef.current[senderId];
+      const uniqueSenderId = `${senderId}-${senderRole}`;
+      console.log('📞 Recibiendo answer de:', uniqueSenderId);
+      
+      const pc = peerConnectionsRef.current[uniqueSenderId];
       if (!pc) return;
       if (pc.signalingState === 'have-local-offer') {
         await pc.setRemoteDescription(new RTCSessionDescription(answer));
-        if (iceCandidatesQueue[senderId]) {
-          for (const c of iceCandidatesQueue[senderId]) {
+        if (iceCandidatesQueue[uniqueSenderId]) {
+          for (const c of iceCandidatesQueue[uniqueSenderId]) {
             try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
           }
-          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[senderId]; return n; });
+          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[uniqueSenderId]; return n; });
         }
+        console.log('✅ Answer procesado de:', uniqueSenderId);
       }
     } catch (error) {
       console.error('Error manejando answer:', error);
       setError(`Error al procesar respuesta: ${error.message}`);
-      if (peerConnectionsRef.current[senderId]) {
-        peerConnectionsRef.current[senderId].close();
-        delete peerConnectionsRef.current[senderId];
+      const uniqueSenderId = `${senderId}-${senderRole}`;
+      if (peerConnectionsRef.current[uniqueSenderId]) {
+        peerConnectionsRef.current[uniqueSenderId].close();
+        delete peerConnectionsRef.current[uniqueSenderId];
       }
     }
   };
 
-  const handleIceCandidate = async (candidate, senderId) => {
+  const handleIceCandidate = async (candidate, senderId, senderRole) => {
     try {
-      const pc = peerConnectionsRef.current[senderId];
-      if (!pc) { enqueueIceCandidate(setIceCandidatesQueue, senderId, candidate); return; }
+      const uniqueSenderId = `${senderId}-${senderRole}`;
+      const pc = peerConnectionsRef.current[uniqueSenderId];
+      if (!pc) { 
+        enqueueIceCandidate(setIceCandidatesQueue, uniqueSenderId, candidate); 
+        return; 
+      }
 
       if (pc.remoteDescription) {
         await pc.addIceCandidate(new RTCIceCandidate(candidate));
-        if (iceCandidatesQueue[senderId]?.length) {
-          await processIceQueue(pc, iceCandidatesQueue[senderId]);
-          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[senderId]; return n; });
+        if (iceCandidatesQueue[uniqueSenderId]?.length) {
+          await processIceQueue(pc, iceCandidatesQueue[uniqueSenderId]);
+          setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[uniqueSenderId]; return n; });
         }
       } else {
-        enqueueIceCandidate(setIceCandidatesQueue, senderId, candidate);
+        enqueueIceCandidate(setIceCandidatesQueue, uniqueSenderId, candidate);
       }
-    } catch (error) { console.error('Error manejando candidato ICE:', error); }
+    } catch (error) { 
+      console.error('Error manejando candidato ICE:', error); 
+    }
   };
 
   const handleUserJoined = async (newUserId, newUserRole) => {
-    setParticipants(prev => [...prev.filter(p => p.userId !== newUserId), { userId: newUserId, userRole: newUserRole }]);
+    // Crear un ID único combinando userId y userRole
+    const uniqueNewId = `${newUserId}-${newUserRole}`;
+    const uniqueCurrentId = `${userId}-${userRole}`;
+    
+    setParticipants(prev => [...prev.filter(p => `${p.userId}-${p.userRole}` !== uniqueNewId), { userId: newUserId, userRole: newUserRole }]);
 
-    if (userRole === 'doctor' || userId < newUserId) {
-      const pc = createPeerConnection(newUserId);
+    // Solo el doctor inicia la llamada, o si es el mismo rol pero con ID menor
+    if (userRole === 'doctor' && newUserRole === 'patient') {
+      const pc = createPeerConnection(uniqueNewId);
       try {
         const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
         await pc.setLocalDescription(offer);
-        sendMessage({ type: 'offer', offer, targetUserId: newUserId });
+        sendMessage({ type: 'offer', offer, targetUserId: newUserId, targetUserRole: newUserRole });
       } catch (error) {
         console.error('Error creando offer:', error);
         setError(`Error iniciando llamada: ${error.message}`);
       }
+    } else if (userRole === 'patient' && newUserRole === 'doctor') {
+      // El paciente espera a que el doctor inicie la llamada
+      createPeerConnection(uniqueNewId);
     }
   };
 
-  const handleUserLeft = (leftUserId) => {
-    if (peerConnectionsRef.current[leftUserId]) {
-      peerConnectionsRef.current[leftUserId].close();
-      delete peerConnectionsRef.current[leftUserId];
+  const handleUserLeft = (leftUserId, leftUserRole) => {
+    const uniqueLeftId = `${leftUserId}-${leftUserRole}`;
+    
+    if (peerConnectionsRef.current[uniqueLeftId]) {
+      peerConnectionsRef.current[uniqueLeftId].close();
+      delete peerConnectionsRef.current[uniqueLeftId];
     }
-    if (remoteVideosRef.current[leftUserId]) {
-      const el = remoteVideosRef.current[leftUserId];
+    if (remoteVideosRef.current[uniqueLeftId]) {
+      const el = remoteVideosRef.current[uniqueLeftId];
       el.parentElement?.remove();
-      delete remoteVideosRef.current[leftUserId];
+      delete remoteVideosRef.current[uniqueLeftId];
     }
-    setParticipants(prev => prev.filter(p => p.userId !== leftUserId));
-    setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[leftUserId]; return n; });
+    setParticipants(prev => prev.filter(p => `${p.userId}-${p.userRole}` !== uniqueLeftId));
+    setIceCandidatesQueue(prev => { const n = { ...prev }; delete n[uniqueLeftId]; return n; });
   };
 
   const startMediaAndJoinRoom = async () => {
@@ -663,17 +764,40 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
       wsRef.current.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data);
+          console.log('📨 Mensaje recibido:', message.type, message);
+          
           switch (message.type) {
-            case 'room-joined': setRoomInfo(message.roomInfo); break;
-            case 'user-joined': handleUserJoined(message.userId, message.userRole); break;
-            case 'user-left': handleUserLeft(message.userId); break;
-            case 'offer': handleOffer(message.offer, message.senderId); break;
-            case 'answer': handleAnswer(message.answer, message.senderId); break;
-            case 'candidate': handleIceCandidate(message.candidate, message.senderId); break;
-            case 'error': setError(message.error); break;
-            default: break;
+            case 'room-joined': 
+              setRoomInfo(message.roomInfo); 
+              console.log('🏠 Unido a la sala:', message.roomInfo);
+              break;
+            case 'user-joined': 
+              console.log('👤 Usuario se unió:', message.userId, message.userRole);
+              handleUserJoined(message.userId, message.userRole); 
+              break;
+            case 'user-left': 
+              console.log('👋 Usuario se fue:', message.userId, message.userRole);
+              handleUserLeft(message.userId, message.userRole); 
+              break;
+            case 'offer': 
+              handleOffer(message.offer, message.senderId, message.senderRole); 
+              break;
+            case 'answer': 
+              handleAnswer(message.answer, message.senderId, message.senderRole); 
+              break;
+            case 'candidate': 
+              handleIceCandidate(message.candidate, message.senderId, message.senderRole); 
+              break;
+            case 'error': 
+              setError(message.error); 
+              break;
+            default: 
+              console.log('❓ Mensaje desconocido:', message.type);
+              break;
           }
-        } catch (e) { console.error('Error procesando mensaje:', e); }
+        } catch (e) { 
+          console.error('Error procesando mensaje:', e); 
+        }
       };
 
       wsRef.current.onerror = () => { setError('Error de conexión al servidor.'); setIsLoading(false); };
@@ -1199,147 +1323,132 @@ const VideoChat = ({ roomId, userRole, userId, onLeaveRoom }) => {
             )}
 
             {tab === 'exp' && (
-              <div className={`${styles.infoCard}`}>
+              <div className={`${styles.infoCard}`} style={{ maxHeight: '70vh', overflowY: 'auto' }}>
                 <div className={styles.infoCardTitle}>Expediente Clínico</div>
                 <div className={styles.infoCardContent}>
                   {(expedienteLoading || pacienteLoading) && <div>Cargando expediente...</div>}
                   
                   {!expedienteLoading && !pacienteLoading && (expediente || pacienteCompleto) && (
                     <>
-                      {/* Información Personal */}
-                      <div style={{ marginBottom: 16, padding: '12px', backgroundColor: '#f8f9fa', borderRadius: '6px' }}>
-                        <div style={{ fontWeight: 'bold', marginBottom: 8, color: '#1890ff' }}>📋 Información Personal</div>
-                        {(() => {
-                          // Priorizar datos de persona del expediente, luego del paciente completo
-                          const persona = expediente?.paciente?.persona || pacienteCompleto?.persona;
-                          const pacienteInfo = expediente?.paciente || pacienteCompleto;
-                          
-                          console.log('🔍 Persona seleccionada para mostrar:', persona);
-                          console.log('🔍 Paciente info seleccionada:', pacienteInfo);
-                          
-                          if (!persona && !pacienteInfo) {
+                      {/* Información Personal - Acordeón */}
+                      <details className={styles.collapseGroup} open>
+                        <summary className={styles.collapseSummary}>📋 Información Personal</summary>
+                        <div className={styles.collapseBody}>
+                          {(() => {
+                            const persona = expediente?.paciente?.persona || pacienteCompleto?.persona;
+                            const pacienteInfo = expediente?.paciente || pacienteCompleto;
+                            
+                            if (!persona && !pacienteInfo) {
+                              return <div style={{ color: '#ff7875', fontStyle: 'italic' }}>❌ No se pudieron cargar los datos personales</div>;
+                            }
+                            
                             return (
-                              <div style={{ color: '#ff7875', fontStyle: 'italic' }}>
-                                ❌ No se pudieron cargar los datos personales
+                              <div style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
+                                {persona && (
+                                  <>
+                                    <div><b>Nombre:</b> {persona.nombres || 'No registrado'} {persona.apellidos || ''}</div>
+                                    <div><b>Documento:</b> {persona.numero_documento || 'No registrado'}</div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                                      <div><b>Edad:</b> {persona.fecha_nacimiento ? 
+                                        Math.floor((new Date() - new Date(persona.fecha_nacimiento)) / (365.25 * 24 * 60 * 60 * 1000)) : 'N/A'} años</div>
+                                      <div><b>Sexo:</b> {persona.Sexo?.descripcion || (persona.sexo_id === 1 ? 'M' : persona.sexo_id === 2 ? 'F' : 'N/E')}</div>
+                                    </div>
+                                    <div><b>Teléfono:</b> {persona.telefono || 'No registrado'}</div>
+                                    <div><b>Email:</b> {persona.email || 'No registrado'}</div>
+                                  </>
+                                )}
+                                {pacienteInfo && (
+                                  <>
+                                    <div><b>Expediente:</b> {pacienteInfo.numero_expediente || 'No asignado'}</div>
+                                    <div><b>Contacto emergencia:</b> {pacienteInfo.contacto_emergencia_nombre || 'No registrado'}</div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                                      <div><b>Tel. emergencia:</b> {persona?.telefono_emergencia || pacienteInfo.contacto_emergencia_telefono || 'N/R'}</div>
+                                      <div><b>Parentesco:</b> {pacienteInfo.contacto_emergencia_parentesco || 'N/R'}</div>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             );
-                          }
-                          
-                          return (
-                            <>
-                              {persona && (
-                                <>
-                                  <div><b>Nombre completo:</b> {persona.nombres || 'No registrado'} {persona.apellidos || ''}</div>
-                                  <div><b>Número de documento:</b> {persona.numero_documento || 'No registrado'}</div>
-                                  <div><b>Fecha de nacimiento:</b> {persona.fecha_nacimiento ? new Date(persona.fecha_nacimiento).toLocaleDateString('es-ES') : 'No registrada'}</div>
-                                  <div><b>Edad:</b> {persona.fecha_nacimiento ? 
-                                    Math.floor((new Date() - new Date(persona.fecha_nacimiento)) / (365.25 * 24 * 60 * 60 * 1000)) : 'No calculada'} años</div>
-                                  <div><b>Sexo:</b> {persona.Sexo?.descripcion || (persona.sexo_id === 1 ? 'Masculino' : persona.sexo_id === 2 ? 'Femenino' : 'No especificado')}</div>
-                                  <div><b>Teléfono:</b> {persona.telefono || 'No registrado'}</div>
-                                  <div><b>Email:</b> {persona.email || 'No registrado'}</div>
-                                  {persona.Direccion && (
-                                    <div><b>Dirección:</b> {persona.Direccion.direccion_completa || 'No registrada'}</div>
+                          })()}
+                        </div>
+                      </details>
+
+                      {/* Información Médica - Acordeón */}
+                      <details className={styles.collapseGroup}>
+                        <summary className={styles.collapseSummary}>🩺 Información Médica</summary>
+                        <div className={styles.collapseBody}>
+                          {(() => {
+                            const datosMedicos = expediente?.paciente || pacienteCompleto;
+                            
+                            if (!datosMedicos) {
+                              return <div style={{ color: '#ff7875', fontStyle: 'italic' }}>❌ No se pudieron cargar los datos médicos</div>;
+                            }
+                            
+                            return (
+                              <div style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                                  <div><b>Tipo sangre:</b> {datosMedicos.tipo_sangre || 'N/R'}</div>
+                                  <div><b>Seguro:</b> {datosMedicos.seguro_medico || 'N/R'}</div>
+                                </div>
+                                <div><b>Alergias:</b> {datosMedicos.alergias || 'Ninguna registrada'}</div>
+                                <div><b>Enf. crónicas:</b> {datosMedicos.enfermedades_cronicas || 'Ninguna registrada'}</div>
+                                <div><b>Medicamentos:</b> {datosMedicos.medicamentos_actuales || 'Ninguno registrado'}</div>
+                                <div><b>Núm. seguro:</b> {datosMedicos.numero_seguro || 'No registrado'}</div>
+                                <div><b>Primera consulta:</b> {datosMedicos.fecha_primera_consulta ? new Date(datosMedicos.fecha_primera_consulta).toLocaleDateString('es-ES') : 'No registrada'}</div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </details>
+
+                      {/* Historial de Consultas - Acordeón */}
+                      <details className={styles.collapseGroup}>
+                        <summary className={styles.collapseSummary}>📊 Consultas Previas ({expediente?.citas?.length || 0})</summary>
+                        <div className={styles.collapseBody}>
+                          {expediente?.citas?.length ? (
+                            <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                              {expediente.citas.slice(0, 3).map(c => (
+                                <div key={c.idCita} style={{ 
+                                  marginBottom: '6px', 
+                                  padding: '6px', 
+                                  backgroundColor: '#f9f9f9', 
+                                  borderRadius: '4px',
+                                  fontSize: '12px'
+                                }}>
+                                  <div style={{ fontWeight: 'bold', marginBottom: '2px' }}>📅 {new Date(c.fecha).toLocaleDateString()}</div>
+                                  <div><b>Diagnóstico:</b> {c.Consultum?.diagnostico_principal || 'Sin diagnóstico'}</div>
+                                  {c.Consultum?.tratamiento && (
+                                    <div><b>Tratamiento:</b> {c.Consultum.tratamiento.substring(0, 80)}{c.Consultum.tratamiento.length > 80 ? '...' : ''}</div>
                                   )}
-                                </>
-                              )}
-                              {pacienteInfo && (
-                                <>
-                                  <div><b>Número de expediente:</b> {pacienteInfo.numero_expediente || 'No asignado'}</div>
-                                  <div><b>Contacto de emergencia:</b> {pacienteInfo.contacto_emergencia_nombre || 'No registrado'}</div>
-                                  <div><b>Teléfono de emergencia:</b> {persona?.telefono_emergencia || pacienteInfo.contacto_emergencia_telefono || 'No registrado'}</div>
-                                  <div><b>Parentesco:</b> {pacienteInfo.contacto_emergencia_parentesco || 'No registrado'}</div>
-                                </>
-                              )}
-                              {!persona && pacienteInfo && (
-                                <div style={{ color: '#fa8c16', fontStyle: 'italic', marginTop: 8 }}>
-                                  ⚠️ Algunos datos personales no están disponibles. Solo se muestran datos médicos.
+                                  {c.Consultum?.SignosVitales?.length > 0 && (
+                                    <div style={{ fontSize: '11px', color: '#666' }}>
+                                      <b>Signos:</b> {c.Consultum.SignosVitales.map(sv => {
+                                        const signos = [];
+                                        if (sv.temperatura) signos.push(`T:${sv.temperatura}°`);
+                                        if (sv.frecuencia_cardiaca) signos.push(`FC:${sv.frecuencia_cardiaca}`);
+                                        if (sv.presion_sistolica && sv.presion_diastolica) signos.push(`PA:${sv.presion_sistolica}/${sv.presion_diastolica}`);
+                                        return signos.join(' ');
+                                      }).join(' | ')}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                              {expediente.citas.length > 3 && (
+                                <div style={{ fontSize: '11px', color: '#666', textAlign: 'center', fontStyle: 'italic' }}>
+                                  ... y {expediente.citas.length - 3} consultas más
                                 </div>
                               )}
-                            </>
-                          );
-                        })()}
-                      </div>
-
-                      {/* Información Médica */}
-                      <div style={{ marginBottom: 16, padding: '12px', backgroundColor: '#fff2e8', borderRadius: '6px' }}>
-                        <div style={{ fontWeight: 'bold', marginBottom: 8, color: '#fa8c16' }}>🩺 Información Médica</div>
-                        {(() => {
-                          // Priorizar datos médicos del expediente, luego del paciente completo
-                          const datosMedicos = expediente?.paciente || pacienteCompleto;
-                          
-                          console.log('🏥 DEBUG - Datos médicos encontrados:', datosMedicos);
-                          console.log('🩺 DEBUG - Expediente.paciente:', expediente?.paciente);
-                          console.log('👤 DEBUG - PacienteCompleto:', pacienteCompleto);
-                          
-                          if (!datosMedicos) {
-                            return (
-                              <div style={{ color: '#ff7875', fontStyle: 'italic' }}>
-                                ❌ No se pudieron cargar los datos médicos
-                              </div>
-                            );
-                          }
-                          
-                          return (
-                            <>
-                              <div><b>Tipo de sangre:</b> {datosMedicos.tipo_sangre || 'No registrado'}</div>
-                              <div><b>Alergias:</b> {datosMedicos.alergias || 'Ninguna registrada'}</div>
-                              <div><b>Enfermedades crónicas:</b> {datosMedicos.enfermedades_cronicas || 'Ninguna registrada'}</div>
-                              <div><b>Medicamentos actuales:</b> {datosMedicos.medicamentos_actuales || 'Ninguno registrado'}</div>
-                              <div><b>Seguro médico:</b> {datosMedicos.seguro_medico || 'No registrado'}</div>
-                              <div><b>Número de seguro:</b> {datosMedicos.numero_seguro || 'No registrado'}</div>
-                              <div><b>Fecha primera consulta:</b> {datosMedicos.fecha_primera_consulta ? new Date(datosMedicos.fecha_primera_consulta).toLocaleDateString('es-ES') : 'No registrada'}</div>
-                            </>
-                          );
-                        })()}
-                      </div>
-
-                      {/* Historial de Consultas */}
-                      <div style={{ marginBottom: 8, padding: '12px', backgroundColor: '#f6ffed', borderRadius: '6px' }}>
-                        <div style={{ fontWeight: 'bold', marginBottom: 8, color: '#52c41a' }}>📊 Consultas Previas</div>
-                        {expediente?.citas?.length ? (
-                          <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                            {expediente.citas.slice(0, 5).map(c => (
-                              <div key={c.idCita} style={{ 
-                                marginBottom: '8px', 
-                                padding: '8px', 
-                                backgroundColor: 'white', 
-                                borderRadius: '4px',
-                                border: '1px solid #d9d9d9',
-                                fontSize: '13px'
-                              }}>
-                                <div style={{ fontWeight: 'bold' }}>📅 {new Date(c.fecha).toLocaleDateString()}</div>
-                                <div><b>Diagnóstico:</b> {c.Consultum?.diagnostico_principal || 'Sin diagnóstico'}</div>
-                                {c.Consultum?.tratamiento && (
-                                  <div><b>Tratamiento:</b> {c.Consultum.tratamiento}</div>
-                                )}
-                                {c.Consultum?.SignosVitales?.length > 0 && (
-                                  <div style={{ fontSize: '12px', color: '#666' }}>
-                                    <b>Signos vitales:</b> {c.Consultum.SignosVitales.map(sv => {
-                                      const signos = [];
-                                      if (sv.temperatura) signos.push(`T: ${sv.temperatura}°C`);
-                                      if (sv.frecuencia_cardiaca) signos.push(`FC: ${sv.frecuencia_cardiaca}`);
-                                      if (sv.presion_sistolica && sv.presion_diastolica) signos.push(`PA: ${sv.presion_sistolica}/${sv.presion_diastolica}`);
-                                      return signos.join(', ');
-                                    }).join(' | ')}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                            {expediente.citas.length > 5 && (
-                              <div style={{ fontSize: '12px', color: '#666', textAlign: 'center' }}>
-                                ... y {expediente.citas.length - 5} consultas más
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div style={{ color: '#666', fontStyle: 'italic' }}>No hay consultas previas registradas.</div>
-                        )}
-                      </div>
+                            </div>
+                          ) : (
+                            <div style={{ color: '#666', fontStyle: 'italic', fontSize: '13px' }}>No hay consultas previas.</div>
+                          )}
+                        </div>
+                      </details>
                     </>
                   )}
                   
                   {!expedienteLoading && !pacienteLoading && !expediente && !pacienteCompleto && (
-                    <div style={{ color: '#ff4d4f', textAlign: 'center', padding: '20px' }}>
+                    <div style={{ color: '#ff4d4f', textAlign: 'center', padding: '12px', fontSize: '13px' }}>
                       ❌ No se pudo cargar la información del paciente
                     </div>
                   )}

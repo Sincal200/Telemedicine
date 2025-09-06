@@ -129,29 +129,29 @@
 
 /* Panel lateral (rail) */
 .sidePanel{
-  display:flex; flex-direction: column; gap: var(--space-2);
+  display:flex; flex-direction: column; gap: var(--space-1);
   width: 100%; max-width: 100%; margin: 0 auto;
   align-self: stretch; overflow: visible;
 }
 
 /* ---------- Tabs del rail ---------- */
-.tabs { display:flex; gap:8px; border-bottom:1px solid #e5e7eb; margin-bottom:10px; }
+.tabs { display:flex; gap:6px; border-bottom:1px solid #e5e7eb; margin-bottom:8px; }
 .tab {
-  padding:8px 12px; border-radius:12px 12px 0 0; background:transparent; border:none; cursor:pointer;
-  font-weight:700; color: var(--c-primary-2); opacity:.6;
+  padding:6px 10px; border-radius:8px 8px 0 0; background:transparent; border:none; cursor:pointer;
+  font-weight:600; color: var(--c-primary-2); opacity:.6; font-size: 13px;
 }
 .tabActive { background: var(--c-field-bg); color:#111; opacity:1; }
 
 /* ---------- Tarjetas e inputs ---------- */
 .infoCard{
-  width: 100%; max-width: var(--card-max); margin: 0 auto var(--space-3) auto;
-  background: var(--c-card); border-radius: var(--radius-l); box-shadow: var(--shadow-2);
-  padding: clamp(16px, 3vw, 32px);
+  width: 100%; max-width: var(--card-max); margin: 0 auto var(--space-2) auto;
+  background: var(--c-card); border-radius: var(--radius-m); box-shadow: var(--shadow-1);
+  padding: clamp(12px, 2.5vw, 20px);
   display:flex; flex-direction: column; gap: var(--space-1);
   animation: fadeIn .6s cubic-bezier(.4,0,.2,1); border: 1.5px solid var(--c-stroke);
 }
-.infoCardTitle{ font-size: clamp(18px, 1.8vw, 20px); font-weight: 700; color: var(--c-primary); margin-bottom: var(--space-1); letter-spacing: .5px; }
-.infoCardContent{ color: var(--c-ink); font-size: clamp(14px, 1.4vw, 15px); line-height: 1.6; }
+.infoCardTitle{ font-size: clamp(16px, 1.6vw, 18px); font-weight: 700; color: var(--c-primary); margin-bottom: var(--space-1); letter-spacing: .5px; }
+.infoCardContent{ color: var(--c-ink); font-size: clamp(13px, 1.3vw, 14px); line-height: 1.5; }
 
 .preCheckinCard{ background: linear-gradient(120deg, #f6ffed 80%, #e6f7ff 100%); border-left: 5px solid var(--c-ok); }
 .medicalFormCard{ background: linear-gradient(120deg, #e6f7ff 80%, #f6ffed 100%); border-left: 5px solid var(--c-primary); }
@@ -183,21 +183,32 @@
 /* --- Acordeones para compactar el formulario --- */
 .collapseGroup {
   border: 1.5px solid var(--c-field-stroke);
-  border-radius: var(--radius-m);
+  border-radius: var(--radius-s);
   background: #fff;
   overflow: hidden;
+  margin-bottom: 6px;
 }
 .collapseSummary {
   list-style: none;
   cursor: pointer;
-  padding: 10px 12px;
-  font-weight: 700;
+  padding: 8px 10px;
+  font-weight: 600;
   color: var(--c-primary-2);
   background: var(--c-field-bg);
   border-bottom: 1px solid var(--c-field-stroke);
+  font-size: 13px;
+  transition: background .2s;
+}
+.collapseSummary:hover {
+  background: #e6e6fa;
 }
 .collapseSummary::-webkit-details-marker { display: none; }
-.collapseBody { padding: 10px 12px; display: grid; gap: var(--space-1); }
+.collapseBody { 
+  padding: 8px 10px; 
+  display: grid; 
+  gap: 4px;
+  font-size: 13px;
+}
 
 /* En desktop: grid a 2 columnas para entradas cortas */
 @media (min-width: 1024px){

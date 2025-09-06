@@ -5,7 +5,7 @@ if (!API_URL.endsWith('/archivo')) {
 }
 
 // URL base para el endpoint de descarga segura (usar API Gateway)
-const RECETAS_API_URL = 'http://localhost:8081';
+const RECETAS_API_URL = 'https://sincal.software';
 const VITE_KEYCLOAK_CLIENT_SECRET = import.meta.env.VITE_KEYCLOAK_CLIENT_SECRET || 'secret';
 const TENANT = import.meta.env.VITE_TENANT || 'telemedicine';
 

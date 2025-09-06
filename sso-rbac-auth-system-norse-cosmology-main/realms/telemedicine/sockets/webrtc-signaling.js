@@ -70,12 +70,17 @@ class WebRTCSignalingServer {
                         case 'offer':
                         case 'answer':
                         case 'candidate':
-                            // Añadir roomId a los mensajes de señalización
-                            const signalMessage = { ...message };
+                            // Asegurarse de que el mensaje incluye los roles
+                            const signalMessage = { 
+                                ...message,
+                                senderId: message.senderId || ws.userId,
+                                senderRole: message.senderRole || ws.userRole
+                            };
                             
                             // Si hay un destinatario específico (targetUserId), enviar solo a ese usuario
                             if (message.targetUserId && clientRoom) {
-                                this.sendToUser(clientRoom, message.targetUserId, signalMessage);
+                                console.log(`Enviando ${message.type} de ${signalMessage.senderId}(${signalMessage.senderRole}) a ${message.targetUserId}(${message.targetUserRole})`);
+                                this.sendToUser(clientRoom, message.targetUserId, message.targetUserRole, signalMessage);
                             } else if (clientRoom) {
                                 // De lo contrario, enviar a todos en la sala excepto el remitente
                                 this.broadcastToRoom(clientRoom, ws, signalMessage);
@@ -117,7 +122,8 @@ class WebRTCSignalingServer {
             
             this.broadcastToRoom(client.roomId, client, {
                 type: 'user-left',
-                userId: client.userId
+                userId: client.userId,
+                userRole: client.userRole
             });
             
             // Si la sala queda vacía, eliminarla
@@ -126,7 +132,7 @@ class WebRTCSignalingServer {
                 console.log(`Sala ${client.roomId} eliminada por estar vacía`);
             }
             
-            console.log(`Cliente ${client.userId} eliminado de sala ${client.roomId}`);
+            console.log(`Cliente ${client.userId}(${client.userRole}) eliminado de sala ${client.roomId}`);
         }
     }
 
@@ -147,11 +153,13 @@ class WebRTCSignalingServer {
     }
 
     // Función para enviar mensaje a un usuario específico en una sala
-    sendToUser(roomId, targetUserId, message) {
+    sendToUser(roomId, targetUserId, targetUserRole, message) {
         if (this.rooms.has(roomId)) {
             const room = this.rooms.get(roomId);
             for (const client of room) {
-                if (client.userId === targetUserId && client.readyState === 1) { // WebSocket.OPEN = 1
+                if (client.userId === targetUserId && 
+                    (targetUserRole ? client.userRole === targetUserRole : true) && 
+                    client.readyState === 1) { // WebSocket.OPEN = 1
                     try {
                         client.send(JSON.stringify(message));
                         return true;
@@ -162,6 +170,7 @@ class WebRTCSignalingServer {
                 }
             }
         }
+        console.warn(`Usuario ${targetUserId}(${targetUserRole}) no encontrado en sala ${roomId}`);
         return false;
     }
 
