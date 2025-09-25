@@ -1,6 +1,5 @@
 import express from "express";
 import dotenv from "dotenv";
-import redis from "ioredis";
 import http from 'http'; // Added: Import http module
 import { WebSocketServer } from 'ws'; 
 
