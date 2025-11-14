@@ -10,3 +10,13 @@ Currently, two official plugins are available:
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Running End-to-End Tests
+
+This project uses Cypress for end-to-end testing. To run the tests, use the following command:
+
+```bash
+npm run test:e2e
+```
+
+This will run the Cypress tests in headless mode. Make sure the development server is running before executing the tests.
